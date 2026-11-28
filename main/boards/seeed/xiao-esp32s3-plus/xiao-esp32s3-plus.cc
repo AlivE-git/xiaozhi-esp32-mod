@@ -433,15 +433,30 @@ NoAudioCodecDuplex audio_codec(AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE
         // The codec is created on first use, when the audio pipeline asks for it; nothing on the
         // codec bus is touched before that.
         //
-        // No MCLK on this wiring: with a real MCLK the codec initializes and keeps answering on
-        // I2C, but both the DAC and the ADC stay silent on this module. The chip derives its
-        // internal MCLK from BCLK instead (use_mclk = false, the same mode esp-spot uses), which
-        // works here and leaves D9 unused.
-        static Es8311AudioCodec audio_codec(codec_i2c_bus_, (i2c_port_t)AUDIO_CODEC_I2C_NUM,
-                                            AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
-                                            GPIO_NUM_NC, AUDIO_I2S_GPIO_BCLK, AUDIO_I2S_GPIO_WS,
-                                            AUDIO_I2S_GPIO_DOUT, AUDIO_I2S_GPIO_DIN,
-                                            AUDIO_CODEC_PA_PIN, AUDIO_CODEC_ES8311_ADDR, false);
+        //
+        // AUDIO_USE_MCLK in config.h picks the clocking: unset, the chip derives its internal MCLK
+        // from BCLK and D9 stays free, which is the configuration that plays on this module. Set,
+        // MCLK is driven on D9 and the codec is told to clock from that pin - the mode to use while
+        // the MCLK path is being debugged, since it currently ends in silence on both DAC and ADC.
+        static constexpr gpio_num_t kCodecMclkPin =
+            AUDIO_USE_MCLK ? AUDIO_I2S_GPIO_MCLK : GPIO_NUM_NC;
+        static Es8311AudioCodec audio_codec(
+            codec_i2c_bus_, (i2c_port_t)AUDIO_CODEC_I2C_NUM, AUDIO_INPUT_SAMPLE_RATE,
+            AUDIO_OUTPUT_SAMPLE_RATE, kCodecMclkPin, AUDIO_I2S_GPIO_BCLK, AUDIO_I2S_GPIO_WS,
+            AUDIO_I2S_GPIO_DOUT, AUDIO_I2S_GPIO_DIN, AUDIO_CODEC_PA_PIN, AUDIO_CODEC_ES8311_ADDR,
+            AUDIO_USE_MCLK);
+        static bool clocking_logged = false;
+        if (!clocking_logged) {
+            clocking_logged = true;
+            if (AUDIO_USE_MCLK) {
+                gpio_set_drive_capability(AUDIO_I2S_GPIO_MCLK,
+                                          (gpio_drive_cap_t)AUDIO_MCLK_DRIVE_CAP);
+                ESP_LOGI(TAG, "Codec clocking: MCLK on GPIO%d at %d Hz, drive cap %d",
+                         AUDIO_I2S_GPIO_MCLK, AUDIO_OUTPUT_SAMPLE_RATE * 256, AUDIO_MCLK_DRIVE_CAP);
+            } else {
+                ESP_LOGI(TAG, "Codec clocking: internal MCLK derived from BCLK, no MCLK pin");
+            }
+        }
         return &audio_codec;
     }
 

@@ -29,11 +29,20 @@
 #endif
 */
 
-// No MCLK: the codec clocks itself from BCLK (see GetAudioCodec()), so D9 (GPIO8) stays free.
-// With a real MCLK on that pin the codec initializes and answers on I2C but stays silent on both
-// DAC and ADC, and the module then needs a 22 pF capacitor from MCLK to GND to keep SDA/SCL
-// usable. A series resistor on MCLK was measured to be unnecessary.
-// #define AUDIO_I2S_GPIO_MCLK  GPIO_NUM_8
+#define AUDIO_I2S_GPIO_MCLK  GPIO_NUM_8
+
+// Clocking of the ES8311. false: the chip derives its internal MCLK from BCLK and D9 (GPIO8) stays
+// free - this is the configuration that plays on this module. true: MCLK is driven on
+// AUDIO_I2S_GPIO_MCLK and the codec is told to clock from it; on this module that path leaves both
+// the DAC and the ADC silent, so it is only useful for debugging the MCLK wiring. With MCLK driven
+// the module also needs a 22 pF capacitor from MCLK to GND, otherwise its I2C locks up as soon as
+// the clocks start. A series resistor on MCLK is not needed.
+#define AUDIO_USE_MCLK        false
+
+// Drive strength of the MCLK output: 0 weakest ... 3 default. Ringing on this line is the reported
+// cause of MCLK-triggered failures on ESP32-S3 (esp-idf#19052), so the weakest setting is worth
+// trying when the MCLK mode misbehaves. Only used when AUDIO_USE_MCLK is true.
+#define AUDIO_MCLK_DRIVE_CAP  0
 #define AUDIO_I2S_GPIO_WS    GPIO_NUM_11
 #define AUDIO_I2S_GPIO_BCLK  GPIO_NUM_12
 #define AUDIO_I2S_GPIO_DIN   GPIO_NUM_7

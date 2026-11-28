@@ -74,8 +74,11 @@ directly.
   silent, swap those two wires first.
 - The module runs clocked from BCLK (`use_mclk = false`), not from its `MCLK` pin: with a
   real MCLK on GPIO8/D9 the codec initializes and keeps answering on I2C, but both
-  playback and capture stay silent. Because MCLK is unused, `AUDIO_I2S_GPIO_MCLK` is
-  commented out in [config.h](config.h) and D9 is free.
+  playback and capture stay silent. So `AUDIO_USE_MCLK` in [config.h](config.h) defaults to
+  `false`, the chip clocks itself from BCLK and D9 is free. Set it to `true` to drive MCLK on
+  `AUDIO_I2S_GPIO_MCLK` again while debugging that path; `AUDIO_MCLK_DRIVE_CAP` selects the
+  drive strength of that output (0 weakest, 3 default). On boot the board logs which of the two
+  modes is active, including the MCLK frequency the codec expects.
 - With MCLK driven, this module used to lock up its I2C: every register access failed once
   the clocks started. A 22 pF capacitor from `MCLK` to GND fixes that on its own - the
   series resistor that is often suggested for MCLK was tested here and is not needed. The
