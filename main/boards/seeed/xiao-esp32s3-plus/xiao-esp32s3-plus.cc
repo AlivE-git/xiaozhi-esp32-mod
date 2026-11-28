@@ -1,21 +1,21 @@
-#include "wifi_board.h"
-#include "codecs/no_audio_codec.h"
-#include "display/oled_display.h"
-#include "system_reset.h"
 #include "application.h"
+#include "assets/lang_config.h"
 #include "button.h"
+#include "codecs/es8311_audio_codec.h"
 #include "config.h"
-#include "mcp_server.h"
+#include "display/oled_display.h"
 #include "lamp_controller.h"
 #include "led/gpio_led.h"
+#include "mcp_server.h"
 #include "power_save_timer.h"
-#include "assets/lang_config.h"
+#include "system_reset.h"
+#include "wifi_board.h"
 
-#include <esp_log.h>
 #include <driver/i2c_master.h>
 #include <driver/touch_sens.h>
 #include <esp_lcd_panel_ops.h>
 #include <esp_lcd_panel_vendor.h>
+#include <esp_log.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -26,7 +26,8 @@
 #define TAG "XiaoEsp32s3PlusBoard"
 
 // static_assert(TOUCH_BUTTON_CHANNEL == static_cast<int>(TOUCH_BUTTON_GPIO),
-//               "On ESP32-S3 touch channel N is wired to GPIO N, keep TOUCH_BUTTON_CHANNEL in sync");
+//               "On ESP32-S3 touch channel N is wired to GPIO N, keep TOUCH_BUTTON_CHANNEL in
+//               sync");
 
 // GpioLed leaves the LED dimly lit while idle and runs the LEDC breathing fade in the
 // listening states. This board keeps the user LED dark when idle; define LED_IDLE_GLOW in
@@ -49,6 +50,7 @@ public:
 class XiaoEsp32s3PlusBoard : public WifiBoard {
 private:
     i2c_master_bus_handle_t display_i2c_bus_;
+    i2c_master_bus_handle_t codec_i2c_bus_ = nullptr;
     esp_lcd_panel_io_handle_t panel_io_ = nullptr;
     esp_lcd_panel_handle_t panel_ = nullptr;
     Display* display_ = nullptr;
@@ -74,12 +76,14 @@ private:
     // TaskHandle_t touch_task_ = nullptr;
     // uint32_t touch_baseline_ = 0;
 
-    // // Touch callbacks run in the touch driver interrupt handler: only ISR-safe calls belong here.
-    // static bool OnTouchActive(touch_sensor_handle_t sens_handle, const touch_active_event_data_t* event,
+    // // Touch callbacks run in the touch driver interrupt handler: only ISR-safe calls belong
+    // here. static bool OnTouchActive(touch_sensor_handle_t sens_handle, const
+    // touch_active_event_data_t* event,
     //                           void* user_ctx) {
     //     (void)sens_handle;
     //     auto* self = static_cast<XiaoEsp32s3PlusBoard*>(user_ctx);
-    //     if (self == nullptr || self->touch_task_ == nullptr || event->chan_id != TOUCH_BUTTON_CHANNEL) {
+    //     if (self == nullptr || self->touch_task_ == nullptr || event->chan_id !=
+    //     TOUCH_BUTTON_CHANNEL) {
     //         return false;
     //     }
     //     BaseType_t woken = pdFALSE;
@@ -87,11 +91,13 @@ private:
     //     return woken == pdTRUE;
     // }
 
-    // static bool OnTouchInactive(touch_sensor_handle_t sens_handle, const touch_inactive_event_data_t* event,
+    // static bool OnTouchInactive(touch_sensor_handle_t sens_handle, const
+    // touch_inactive_event_data_t* event,
     //                             void* user_ctx) {
     //     (void)sens_handle;
     //     auto* self = static_cast<XiaoEsp32s3PlusBoard*>(user_ctx);
-    //     if (self == nullptr || self->touch_task_ == nullptr || event->chan_id != TOUCH_BUTTON_CHANNEL) {
+    //     if (self == nullptr || self->touch_task_ == nullptr || event->chan_id !=
+    //     TOUCH_BUTTON_CHANNEL) {
     //         return false;
     //     }
     //     BaseType_t woken = pdFALSE;
@@ -100,16 +106,17 @@ private:
     // }
 
     // // Logs how far the measured capacitance moved from the untouched baseline, so the active
-    // // threshold can be picked from real numbers instead of guessed (see TOUCH_BUTTON_THRESHOLD_RATIO).
-    // void LogTouchDelta(const char* what) {
+    // // threshold can be picked from real numbers instead of guessed (see
+    // TOUCH_BUTTON_THRESHOLD_RATIO). void LogTouchDelta(const char* what) {
     //     uint32_t smooth[TOUCH_SAMPLE_CFG_NUM] = {};
     //     if (touch_channel_ == nullptr ||
-    //         touch_channel_read_data(touch_channel_, TOUCH_CHAN_DATA_TYPE_SMOOTH, smooth) != ESP_OK) {
-    //         return;
+    //         touch_channel_read_data(touch_channel_, TOUCH_CHAN_DATA_TYPE_SMOOTH, smooth) !=
+    //         ESP_OK) { return;
     //     }
     //     int64_t delta = static_cast<int64_t>(smooth[0]) - static_cast<int64_t>(touch_baseline_);
-    //     int64_t percent = touch_baseline_ == 0 ? 0 : delta * 100 / static_cast<int64_t>(touch_baseline_);
-    //     ESP_LOGI(TAG, "Touch %s: smooth %u, baseline %u, delta %lld (%lld%%)", what,
+    //     int64_t percent = touch_baseline_ == 0 ? 0 : delta * 100 /
+    //     static_cast<int64_t>(touch_baseline_); ESP_LOGI(TAG, "Touch %s: smooth %u, baseline %u,
+    //     delta %lld (%lld%%)", what,
     //              static_cast<unsigned>(smooth[0]), static_cast<unsigned>(touch_baseline_),
     //              static_cast<long long>(delta), static_cast<long long>(percent));
     // }
@@ -137,7 +144,8 @@ private:
 
     // void InitializeTouchButton() {
     //     static touch_sensor_sample_config_t sample_config[TOUCH_SAMPLE_CFG_NUM] = {
-    //         TOUCH_SENSOR_V2_DEFAULT_SAMPLE_CONFIG(500, TOUCH_VOLT_LIM_L_0V5, TOUCH_VOLT_LIM_H_2V2)};
+    //         TOUCH_SENSOR_V2_DEFAULT_SAMPLE_CONFIG(500, TOUCH_VOLT_LIM_L_0V5,
+    //         TOUCH_VOLT_LIM_H_2V2)};
     //     touch_sensor_config_t controller_config =
     //         TOUCH_SENSOR_DEFAULT_BASIC_CONFIG(TOUCH_SAMPLE_CFG_NUM, sample_config);
     //     if (touch_sensor_new_controller(&controller_config, &touch_sensor_) != ESP_OK) {
@@ -152,7 +160,8 @@ private:
     //     channel_config.init_charge_volt = TOUCH_INIT_CHARGE_VOLT_DEFAULT;
     //     if (touch_sensor_new_channel(touch_sensor_, TOUCH_BUTTON_CHANNEL, &channel_config,
     //                                  &touch_channel_) != ESP_OK) {
-    //         ESP_LOGW(TAG, "Touch channel %d init failed (must be GPIO1..GPIO14), push-to-talk pad disabled",
+    //         ESP_LOGW(TAG, "Touch channel %d init failed (must be GPIO1..GPIO14), push-to-talk pad
+    //         disabled",
     //                  TOUCH_BUTTON_CHANNEL);
     //         touch_sensor_del_controller(touch_sensor_);
     //         touch_sensor_ = nullptr;
@@ -161,7 +170,8 @@ private:
 
     //     touch_chan_info_t channel_info = {};
     //     if (touch_sensor_get_channel_info(touch_channel_, &channel_info) == ESP_OK) {
-    //         ESP_LOGI(TAG, "Touch PTT on channel %d (GPIO%d)", channel_info.chan_id, channel_info.chan_gpio);
+    //         ESP_LOGI(TAG, "Touch PTT on channel %d (GPIO%d)", channel_info.chan_id,
+    //         channel_info.chan_gpio);
     //     }
 
     //     touch_sensor_filter_config_t filter_config = TOUCH_SENSOR_DEFAULT_FILTER_CONFIG();
@@ -169,10 +179,9 @@ private:
     //         ESP_LOGW(TAG, "Touch filter config failed, touch may be triggered by noise");
     //     }
 
-    //     // The first scans initialize the channel data; the untouched baseline then scales the threshold.
-    //     uint32_t threshold = TOUCH_BUTTON_THRESHOLD_FALLBACK;
-    //     esp_err_t err = touch_sensor_enable(touch_sensor_);
-    //     if (err == ESP_OK) {
+    //     // The first scans initialize the channel data; the untouched baseline then scales the
+    //     threshold. uint32_t threshold = TOUCH_BUTTON_THRESHOLD_FALLBACK; esp_err_t err =
+    //     touch_sensor_enable(touch_sensor_); if (err == ESP_OK) {
     //         for (int i = 0; i < 3 && err == ESP_OK; i++) {
     //             err = touch_sensor_trigger_oneshot_scanning(touch_sensor_, 2000);
     //         }
@@ -180,14 +189,16 @@ private:
     //     }
     //     if (err == ESP_OK) {
     //         uint32_t benchmark[TOUCH_SAMPLE_CFG_NUM] = {};
-    //         if (touch_channel_read_data(touch_channel_, TOUCH_CHAN_DATA_TYPE_BENCHMARK, benchmark) == ESP_OK &&
+    //         if (touch_channel_read_data(touch_channel_, TOUCH_CHAN_DATA_TYPE_BENCHMARK,
+    //         benchmark) == ESP_OK &&
     //             benchmark[0] > 0) {
     //             touch_baseline_ = benchmark[0];
     //             threshold = static_cast<uint32_t>(benchmark[0] * TOUCH_BUTTON_THRESHOLD_RATIO);
     //             if (threshold == 0) {
     //                 threshold = 1;
     //             }
-    //             ESP_LOGI(TAG, "Touch baseline %u, active threshold %u", static_cast<unsigned>(benchmark[0]),
+    //             ESP_LOGI(TAG, "Touch baseline %u, active threshold %u",
+    //             static_cast<unsigned>(benchmark[0]),
     //                      static_cast<unsigned>(threshold));
     //         } else {
     //             ESP_LOGW(TAG, "Touch baseline unreadable, keeping fallback threshold %d",
@@ -232,11 +243,27 @@ private:
             .glitch_ignore_cnt = 7,
             .intr_priority = 0,
             .trans_queue_depth = 0,
-            .flags = {
-                .enable_internal_pullup = 1,
-            },
+            .flags =
+                {
+                    .enable_internal_pullup = 1,
+                },
         };
         ESP_ERROR_CHECK(i2c_new_master_bus(&bus_config, &display_i2c_bus_));
+    }
+
+    // The ES8311 control bus has its own pins (AUDIO_CODEC_I2C_*) and needs a second master bus on
+    // its own port, because the OLED already owns port 0. Nothing is probed here: the codec owns
+    // the bus, and an extra address-only transaction on it only adds a way to disturb the chip.
+    void InitializeCodecI2c() {
+        i2c_master_bus_config_t bus_config = {};
+        bus_config.i2c_port = (i2c_port_t)AUDIO_CODEC_I2C_NUM;
+        bus_config.sda_io_num = AUDIO_CODEC_I2C_SDA_PIN;
+        bus_config.scl_io_num = AUDIO_CODEC_I2C_SCL_PIN;
+        bus_config.clk_source = I2C_CLK_SRC_DEFAULT;
+        bus_config.glitch_ignore_cnt = 7;
+        bus_config.intr_priority = 0;
+        bus_config.flags.enable_internal_pullup = true;
+        ESP_ERROR_CHECK(i2c_new_master_bus(&bus_config, &codec_i2c_bus_));
     }
 
     void InitializeSsd1306Display() {
@@ -250,10 +277,11 @@ private:
             .lcd_param_bits = 8,
             .on_color_trans_done = nullptr,
             .user_ctx = nullptr,
-            .flags = {
-                .dc_low_on_data = 0,
-                .disable_control_phase = 0,
-            },
+            .flags =
+                {
+                    .dc_low_on_data = 0,
+                    .disable_control_phase = 0,
+                },
         };
 
         ESP_ERROR_CHECK(esp_lcd_new_panel_io_i2c(display_i2c_bus_, &io_config, &panel_io_));
@@ -288,7 +316,8 @@ private:
         ESP_LOGI(TAG, "Turning display on");
         ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel_, true));
 
-        display_ = new OledDisplay(panel_io_, panel_, DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y);
+        display_ = new OledDisplay(panel_io_, panel_, DISPLAY_WIDTH, DISPLAY_HEIGHT,
+                                   DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y);
     }
 
     void InitializeButtons() {
@@ -363,52 +392,64 @@ private:
     }
 
     // 物联网初始化，逐步迁移到 MCP 协议
-//    void InitializeTools() {
-//        static LampController lamp(LAMP_GPIO);
-//    }
+    //    void InitializeTools() {
+    //        static LampController lamp(LAMP_GPIO);
+    //    }
 
 public:
-    XiaoEsp32s3PlusBoard() :
-        // boot_button_(BOOT_BUTTON_GPIO),
-        boot_button_(VOLUME_SELECT_BUTTON_GPIO),
-        volume_up_button_(VOLUME_UP_BUTTON_GPIO),
-        volume_down_button_(VOLUME_DOWN_BUTTON_GPIO) {
+    XiaoEsp32s3PlusBoard()
+        :  // boot_button_(BOOT_BUTTON_GPIO),
+          boot_button_(VOLUME_SELECT_BUTTON_GPIO),
+          volume_up_button_(VOLUME_UP_BUTTON_GPIO),
+          volume_down_button_(VOLUME_DOWN_BUTTON_GPIO) {
         InitializeDisplayI2c();
+        InitializeCodecI2c();
         InitializeSsd1306Display();
         InitializeButtons();
         InitializePowerSaveTimer();
         // InitializeTouchButton();
-        //InitializeTools();
+        // InitializeTools();
     }
 
     virtual Led* GetLed() override {
         // The onboard user LED is a plain LED on GPIO21 driven low-active, so it is dimmed by
-        // the LEDC-backed driver (which also breathes while listening) instead of an addressable strip.
-        // static XiaoEsp32s3PlusLed led(BUILTIN_LED_GPIO, 1);
+        // the LEDC-backed driver (which also breathes while listening) instead of an addressable
+        // strip. static XiaoEsp32s3PlusLed led(BUILTIN_LED_GPIO, 1);
         static XiaoEsp32s3PlusLed led(BUILTIN_LED_GPIO, 0);
         return &led;
     }
 
-    virtual AudioCodec* GetAudioCodec() override {
+    /*virtual AudioCodec* GetAudioCodec() override {
 #ifdef AUDIO_I2S_METHOD_SIMPLEX
         static NoAudioCodecSimplex audio_codec(AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
-            AUDIO_I2S_SPK_GPIO_BCLK, AUDIO_I2S_SPK_GPIO_LRCK, AUDIO_I2S_SPK_GPIO_DOUT, AUDIO_I2S_MIC_GPIO_SCK, AUDIO_I2S_MIC_GPIO_WS, AUDIO_I2S_MIC_GPIO_DIN);
-#else
-        static NoAudioCodecDuplex audio_codec(AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
+            AUDIO_I2S_SPK_GPIO_BCLK, AUDIO_I2S_SPK_GPIO_LRCK, AUDIO_I2S_SPK_GPIO_DOUT,
+AUDIO_I2S_MIC_GPIO_SCK, AUDIO_I2S_MIC_GPIO_WS, AUDIO_I2S_MIC_GPIO_DIN); #else static
+NoAudioCodecDuplex audio_codec(AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
             AUDIO_I2S_GPIO_BCLK, AUDIO_I2S_GPIO_WS, AUDIO_I2S_GPIO_DOUT, AUDIO_I2S_GPIO_DIN);
 #endif
         return &audio_codec;
+    }*/
+    virtual AudioCodec* GetAudioCodec() override {
+        // The codec is created on first use, when the audio pipeline asks for it; nothing on the
+        // codec bus is touched before that.
+        //
+        // No MCLK on this wiring: with a real MCLK the codec initializes and keeps answering on
+        // I2C, but both the DAC and the ADC stay silent on this module. The chip derives its
+        // internal MCLK from BCLK instead (use_mclk = false, the same mode esp-spot uses), which
+        // works here and leaves D9 unused.
+        static Es8311AudioCodec audio_codec(codec_i2c_bus_, (i2c_port_t)AUDIO_CODEC_I2C_NUM,
+                                            AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
+                                            GPIO_NUM_NC, AUDIO_I2S_GPIO_BCLK, AUDIO_I2S_GPIO_WS,
+                                            AUDIO_I2S_GPIO_DOUT, AUDIO_I2S_GPIO_DIN,
+                                            AUDIO_CODEC_PA_PIN, AUDIO_CODEC_ES8311_ADDR, false);
+        return &audio_codec;
     }
 
-    virtual Display* GetDisplay() override {
-        return display_;
-    }
+    virtual Display* GetDisplay() override { return display_; }
 
     // There is no backlight here: the OLED is blanked by the PowerSaveTimer sleep callback,
     // so waking the screen means resetting that timer (not the base-class backlight path).
-    virtual void WakeUp() override {
-        WakeScreen();
-    }
+    virtual void WakeUp() override { WakeScreen(); }
 
     // Application raises PERFORMANCE when a conversation, notification or upgrade starts,
     // which is exactly when the screen has to be back on before anything is shown.
