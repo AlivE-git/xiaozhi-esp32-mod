@@ -72,17 +72,14 @@ directly.
   the datasheet: the pin labelled `DI` is ES8311 `ASDOUT` (codec → ESP `DIN`) and
   `DO` is `DSDIN` (ESP `DOUT` → codec). If I2C answers but capture/playback stay
   silent, swap those two wires first.
-- The module runs clocked from BCLK (`use_mclk = false`), not from its `MCLK` pin: with a
-  real MCLK on GPIO8/D9 the codec initializes and keeps answering on I2C, but both
-  playback and capture stay silent. So `AUDIO_USE_MCLK` in [config.h](config.h) defaults to
-  `false`, the chip clocks itself from BCLK and D9 is free. Set it to `true` to drive MCLK on
-  `AUDIO_I2S_GPIO_MCLK` again while debugging that path; `AUDIO_MCLK_DRIVE_CAP` selects the
-  drive strength of that output (0 weakest, 3 default). On boot the board logs which of the two
-  modes is active, including the MCLK frequency the codec expects.
-- With MCLK driven, this module used to lock up its I2C: every register access failed once
-  the clocks started. A 22 pF capacitor from `MCLK` to GND fixes that on its own - the
-  series resistor that is often suggested for MCLK was tested here and is not needed. The
-  capacitor stays on the module.
+- The codec is clocked from its `MCLK` pin on GPIO8/D9 (`AUDIO_I2S_GPIO_MCLK`), always;
+  `AUDIO_MCLK_DRIVE_CAP` selects the drive strength of that output (0 weakest, 3 default). On
+  boot the board logs the MCLK frequency the codec expects.
+- These modules ship with a 100 nF capacitor from `MCLK` to GND. For a 6.144 MHz clock that is
+  a short: the pin only wobbles around mid-rail, so a multimeter still reads a plausible
+  ~1.6 V while the codec gets no usable clock - both playback and capture stay silent, and
+  every I2C access starts failing once the clocks run. Replacing that capacitor with 22 pF
+  fixes it outright; the series resistor often suggested for MCLK is not needed here.
 - The board uses 16 MB flash. Override `CONFIG_ESPTOOLPY_FLASHSIZE_*` and
   `CONFIG_PARTITION_TABLE_CUSTOM_FILENAME` in `sdkconfig_append` if your module
   has a smaller flash chip.
