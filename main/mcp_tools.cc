@@ -63,7 +63,9 @@ ToolResult SearchTavily(const PropertyList& properties) {
 #else
     auto key = LoadTavilyApiKey();
     if (key.empty()) {
-        return std::unexpected("Tavily API key has been cleared");
+        return std::unexpected(
+            "Веб-поиск не настроен: сохраните API-ключ Tavily в веб-интерфейсе устройства, "
+            "вкладка «Система»");
     }
 
     CJsonUniquePtr request(cJSON_CreateObject());
@@ -110,11 +112,10 @@ ToolResult SearchTavily(const PropertyList& properties) {
 #endif  // CONFIG_WEB_SEARCH_APPS_SCRIPT
 }
 
-void SetTavilyToolEnabled(McpServer& server, bool enabled) {
-    if (!enabled) {
-        server.RemoveTool(kTavilyToolName);
-        return;
-    }
+// Registered in both builds whether or not it is configured yet, so the Web UI
+// "Навыки" list always shows it and it can be marked read-only in advance; until
+// the settings are filled in it answers with a hint about what to set up.
+void RegisterTavilyTool(McpServer& server) {
     // The tool keeps the upstream name in both builds, so the tool list and the
     // documentation stay identical; only the backend differs.
 #if CONFIG_WEB_SEARCH_APPS_SCRIPT
@@ -127,7 +128,9 @@ void SetTavilyToolEnabled(McpServer& server, bool enabled) {
 #else
     constexpr char kDescription[] =
         "Search the web from this device using the configured Tavily account. "
-        "Provide a concise search query. Returns an answer and source URLs with snippets.";
+        "Provide a concise search query. Returns an answer and source URLs with snippets. "
+        "If it says the key is not set, tell the user to save a Tavily API key in the "
+        "System tab of the device web page.";
 #endif
     server.AddTool(kTavilyToolName, kDescription,
                    PropertyList({Property("query", kPropertyTypeString).SetMaxLength(400)}),
@@ -142,7 +145,6 @@ esp_err_t McpTools::SaveTavilyApiKey(const std::string& key) {
     if (!IsValidTavilyApiKey(key)) {
         return ESP_ERR_INVALID_ARG;
     }
-    const bool was_configured = HasTavilyApiKey();
     const bool configured = !key.empty();
     nvs_handle_t nvs;
     auto result = nvs_open("wifi", NVS_READWRITE, &nvs);
@@ -161,9 +163,8 @@ esp_err_t McpTools::SaveTavilyApiKey(const std::string& key) {
         result = nvs_commit(nvs);
     }
     nvs_close(nvs);
-    if (result == ESP_OK && was_configured != configured) {
-        SetTavilyToolEnabled(McpServer::GetInstance(), configured);
-    }
+    // The tool itself stays registered; an empty key only makes it answer with a
+    // setup hint, so this does not have to touch the tool list.
     return result;
 }
 
@@ -593,15 +594,9 @@ void McpServer::AddCommonTools() {
                 return text;
             });
 
-#if CONFIG_WEB_SEARCH_APPS_SCRIPT
-    // The proxy is always offered as the search tool: until the System tab is
-    // filled in it answers with a hint about what to configure.
-    SetTavilyToolEnabled(*this, true);
-#else
-    if (McpTools::HasTavilyApiKey()) {
-        SetTavilyToolEnabled(*this, true);
-    }
-#endif  // CONFIG_WEB_SEARCH_APPS_SCRIPT
+    // Web search is part of the tool list in every build; only the backend and the
+    // settings location differ.
+    RegisterTavilyTool(*this);
 
     // Restore the original tools list to the end of the tools list
     std::lock_guard lock(tools_mutex_);

@@ -385,7 +385,7 @@ class McpServerTest(unittest.TestCase):
         response, = self.responses([self.call(7, "self.set_press_to_talk", {})])
         self.assert_error(response, 7, -32602, "Missing required argument: mode")
 
-    def test_tavily_registration_tracks_key(self):
+    def test_tavily_tool_stays_registered_without_a_key(self):
         name = "self.tavily.web_search"
 
         def search(request_id):
@@ -396,13 +396,15 @@ class McpServerTest(unittest.TestCase):
             search(4), ":clear-key", self.modern(5), search(6),
         ], mode="tavily", expected_count=6)
         by_id = {reply["id"]: reply for reply in responses}
-        self.assertNotIn(name, [tool["name"] for tool in by_id[1]["result"]["tools"]])
-        self.assert_error(by_id[2], 2, -32602, "Unknown tool: " + name)
+        # The tool is listed before a key is saved, so the device Web UI can show it
+        # in the "Навыки" list and mark it read-only in advance.
+        self.assertIn(name, [tool["name"] for tool in by_id[1]["result"]["tools"]])
+        self.assertIn("не настроен", json.dumps(by_id[2], ensure_ascii=False))
         self.assertIn(name, [tool["name"] for tool in by_id[3]["result"]["tools"]])
         self.assertNotIn("tvly-host-test", json.dumps(by_id[3]))
         self.assertEqual(by_id[4]["result"]["content"][0]["text"], "Answer: host Tavily result\n\n")
-        self.assertNotIn(name, [tool["name"] for tool in by_id[5]["result"]["tools"]])
-        self.assert_error(by_id[6], 6, -32602, "Unknown tool: " + name)
+        self.assertIn(name, [tool["name"] for tool in by_id[5]["result"]["tools"]])
+        self.assertIn("не настроен", json.dumps(by_id[6], ensure_ascii=False))
 
     def test_tavily_is_registered_at_boot_with_a_saved_key(self):
         response, = self.responses([self.modern(1)], mode="tavily-boot")
