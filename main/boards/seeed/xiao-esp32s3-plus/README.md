@@ -80,6 +80,12 @@ directly.
   ~1.6 V while the codec gets no usable clock - both playback and capture stay silent, and
   every I2C access starts failing once the clocks run. Replacing that capacitor with 22 pF
   fixes it outright; the series resistor often suggested for MCLK is not needed here.
+- Echo cancellation uses the codec's own DAC as the AEC reference. `config.json` sets
+  `CONFIG_USE_DEVICE_AEC`, the codec is then built with a capture reference and captures two
+  channels: the microphone and the DAC output, which esp_codec_dev programs into register `0x44`
+  (`0x58` = ADC + DACR). The second I2S RX slot therefore already carries the played signal, with
+  no extra wiring, and playback is duplicated into both TX slots so that reference is not silent.
+  Without the flag the codec captures one channel, as before.
 - The board uses 16 MB flash. Override `CONFIG_ESPTOOLPY_FLASHSIZE_*` and
   `CONFIG_PARTITION_TABLE_CUSTOM_FILENAME` in `sdkconfig_append` if your module
   has a smaller flash chip.

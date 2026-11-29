@@ -25,10 +25,6 @@
 
 #define TAG "XiaoEsp32s3PlusBoard"
 
-// static_assert(TOUCH_BUTTON_CHANNEL == static_cast<int>(TOUCH_BUTTON_GPIO),
-//               "On ESP32-S3 touch channel N is wired to GPIO N, keep TOUCH_BUTTON_CHANNEL in
-//               sync");
-
 // GpioLed leaves the LED dimly lit while idle and runs the LEDC breathing fade in the
 // listening states. This board keeps the user LED dark when idle; define LED_IDLE_GLOW in
 // config.h to fall back to the shared dim-idle behavior.
@@ -241,7 +237,6 @@ public:
         InitializeSsd1306Display();
         InitializeButtons();
         InitializePowerSaveTimer();
-        // InitializeTouchButton();
         // InitializeTools();
     }
 
@@ -253,29 +248,29 @@ public:
         return &led;
     }
 
-    /*virtual AudioCodec* GetAudioCodec() override {
-#ifdef AUDIO_I2S_METHOD_SIMPLEX
-        static NoAudioCodecSimplex audio_codec(AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
-            AUDIO_I2S_SPK_GPIO_BCLK, AUDIO_I2S_SPK_GPIO_LRCK, AUDIO_I2S_SPK_GPIO_DOUT,
-AUDIO_I2S_MIC_GPIO_SCK, AUDIO_I2S_MIC_GPIO_WS, AUDIO_I2S_MIC_GPIO_DIN); #else static
-NoAudioCodecDuplex audio_codec(AUDIO_INPUT_SAMPLE_RATE, AUDIO_OUTPUT_SAMPLE_RATE,
-            AUDIO_I2S_GPIO_BCLK, AUDIO_I2S_GPIO_WS, AUDIO_I2S_GPIO_DOUT, AUDIO_I2S_GPIO_DIN);
-#endif
-        return &audio_codec;
-    }*/
     virtual AudioCodec* GetAudioCodec() override {
         // The codec is created on first use, when the audio pipeline asks for it; nothing on the
         // codec bus is touched before that. The ES8311 is always clocked from the MCLK pin.
+        // Device-side AEC needs the played signal as a second capture channel. The ES8311
+        // provides it itself: esp_codec_dev programs register 0x44 to 0x58 (ADC + DACR), so the
+        // second I2S RX slot already carries the DAC output and no extra wiring is needed.
+#if CONFIG_USE_DEVICE_AEC
+        static constexpr bool kInputReference = true;
+#else
+        static constexpr bool kInputReference = false;
+#endif
         static Es8311AudioCodec audio_codec(
             codec_i2c_bus_, (i2c_port_t)AUDIO_CODEC_I2C_NUM, AUDIO_INPUT_SAMPLE_RATE,
             AUDIO_OUTPUT_SAMPLE_RATE, AUDIO_I2S_GPIO_MCLK, AUDIO_I2S_GPIO_BCLK, AUDIO_I2S_GPIO_WS,
-            AUDIO_I2S_GPIO_DOUT, AUDIO_I2S_GPIO_DIN, AUDIO_CODEC_PA_PIN, AUDIO_CODEC_ES8311_ADDR);
+            AUDIO_I2S_GPIO_DOUT, AUDIO_I2S_GPIO_DIN, AUDIO_CODEC_PA_PIN, AUDIO_CODEC_ES8311_ADDR,
+            true /* use_mclk */, false /* pa_inverted */, kInputReference);
         static bool clocking_logged = false;
         if (!clocking_logged) {
             clocking_logged = true;
             gpio_set_drive_capability(AUDIO_I2S_GPIO_MCLK, (gpio_drive_cap_t)AUDIO_MCLK_DRIVE_CAP);
-            ESP_LOGI(TAG, "Codec clocking: MCLK on GPIO%d at %d Hz, drive cap %d",
-                     AUDIO_I2S_GPIO_MCLK, AUDIO_OUTPUT_SAMPLE_RATE * 256, AUDIO_MCLK_DRIVE_CAP);
+            ESP_LOGI(TAG, "Codec clocking: MCLK on GPIO%d at %d Hz, drive cap %d, DAC reference %s",
+                     AUDIO_I2S_GPIO_MCLK, AUDIO_OUTPUT_SAMPLE_RATE * 256, AUDIO_MCLK_DRIVE_CAP,
+                     kInputReference ? "on" : "off");
         }
         return &audio_codec;
     }
