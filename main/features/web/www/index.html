@@ -342,18 +342,18 @@ body{background:#f1f4f8}
  </div>
 </section>
 
-<section class="card mb-4">
+<section class="card mb-4" id="webSearchCard">
  <div class="card-header">🔎 Веб-поиск</div>
  <div class="card-body">
   <form id="webSearchForm">
    <div class="row g-3">
-    <div class="col-12">
+    <div class="col-12" id="webSearchIdRow">
      <label class="form-label" for="webSearchId">Идентификатор развертывания</label>
      <input id="webSearchId" class="form-control" autocomplete="off" maxlength="200"
             placeholder="xQ7mKp2VzN9aLw4RtY6bHj8Fc3Ds5Gk1MnPq0XeUoI7vBz6W-98PpsVaf83NzIGA">
     </div>
     <div class="col-md-8">
-     <label class="form-label" for="webSearchToken">TOKEN</label>
+     <label class="form-label" for="webSearchToken" id="webSearchTokenLabel">TOKEN</label>
      <input id="webSearchToken" class="form-control" type="password" autocomplete="off" maxlength="128"
             placeholder="значение свойства TOKEN из скрипта">
     </div>
@@ -362,7 +362,7 @@ body{background:#f1f4f8}
     </div>
    </div>
   </form>
-  <div class="form-text mt-3">Когда оба поля заполнены, можно попросить «поищи в интернете …» — ответ придёт обычный, или «поищи подробно …» — развёрнутый. Пустые поля выключают поиск.</div>
+  <div class="form-text mt-3" id="webSearchHint">Когда оба поля заполнены, можно попросить «поищи в интернете …» — ответ придёт обычный, или «поищи подробно …» — развёрнутый. Пустые поля выключают поиск.</div>
  </div>
 </section>
 
@@ -1103,24 +1103,39 @@ document.getElementById('checkJokeBtn').onclick=e=>checkService('joke',e.current
 document.getElementById('checkCurrencyBtn').onclick=e=>checkService('currency',e.currentTarget);
 document.getElementById('rebootBtn').onclick=rebootDevice;
 document.getElementById('statusRefreshBtn').onclick=()=>loadSystem();
+// The firmware serves this card in both builds: through the Apps Script proxy
+// (deployment id + token) or through the built-in Tavily tool (API key only).
+let webSearchMode='apps_script';
 async function loadWebSearch(){
   try{
     const r=await fetch('/api/websearch');
     if(!r.ok)return;
     const d=await r.json();
+    webSearchMode=d.mode==='tavily'?'tavily':'apps_script';
+    const tavily=webSearchMode==='tavily';
+    document.getElementById('webSearchIdRow').style.display=tavily?'none':'';
+    document.getElementById('webSearchTokenLabel').textContent=tavily?'API-ключ Tavily':'TOKEN';
+    const token=document.getElementById('webSearchToken');
+    token.placeholder=tavily?'ключ вида tvly-…':'значение свойства TOKEN из скрипта';
+    token.maxLength=tavily?(d.max_length||128):128;
+    document.getElementById('webSearchHint').textContent=tavily?
+      'Ключ создаётся в личном кабинете Tavily (app.tavily.com) и хранится на устройстве. Сохранённый ключ не показывается: вместо него стоит заглушка. Пустое поле выключает поиск.':
+      'Когда оба поля заполнены, можно попросить «поищи в интернете …». Пустые поля выключают поиск.';
     document.getElementById('webSearchId').value=d.deployment_id||'';
-    document.getElementById('webSearchToken').value=d.token||'';
+    token.value=(tavily?d.api_key:d.token)||'';
   }catch(e){/* device unreachable; keep last state */}
 }
 document.getElementById('webSearchForm').onsubmit=async e=>{
   e.preventDefault();
+  const tavily=webSearchMode==='tavily';
   const id=document.getElementById('webSearchId').value.trim();
   const token=document.getElementById('webSearchToken').value.trim();
   const r=await fetch('/api/websearch',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({deployment_id:id,token:token})});
+    body:JSON.stringify(tavily?{api_key:token}:{deployment_id:id,token:token})});
   const res=await r.json().catch(()=>({}));
   if(!r.ok){msg('Не удалось сохранить: '+(res.error||r.status),false);return;}
-  msg(id&&token?'Веб-поиск настроен':'Веб-поиск выключен');
+  msg(tavily?(token?'Ключ Tavily сохранён':'Ключ удалён, веб-поиск выключен'):(id&&token?'Веб-поиск настроен':'Веб-поиск выключен'));
+  if(tavily)loadWebSearch();
 };
 // Keep uptime and Wi-Fi signal live while the System tab is open.
 setInterval(()=>{

@@ -361,6 +361,9 @@ choice BOARD_TYPE
     config BOARD_TYPE_M5STACK_CARDPUTER_ADV
         bool "M5Stack Cardputer Adv"
         depends on IDF_TARGET_ESP32S3
+    config BOARD_TYPE_M5STACK_CHAIN_CAPTAIN
+        bool "M5Stack Chain Captain"
+        depends on IDF_TARGET_ESP32S3
     config BOARD_TYPE_M5STACK_CORE_P4X
         bool "M5Stack CoreP4X"
         depends on IDF_TARGET_ESP32P4
@@ -1095,6 +1098,16 @@ config USE_AUDIO_DEBUGGER
     default n
     help
         Enable audio debugger, send audio data through UDP to the host machine
+
+config WEB_SEARCH_APPS_SCRIPT
+    bool "Web search: Apps Script proxy instead of Tavily"
+    default n
+    help
+        Keep the self.tavily.web_search tool but answer it through a Google Apps
+        Script proxy that calls Tavily from Google's servers, instead of calling
+        Tavily directly from the device. Tavily replies 403 to some regions, so the
+        proxy is a way around that. The Tavily API key is not used in this build;
+        the proxy is configured in the device Web UI.
 
 menu "WiFi Configuration Method"
     help

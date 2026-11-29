@@ -95,7 +95,7 @@ A tool registered this way will not appear in a regular `tools/list` response. T
 
 ## Built-in Tools
 
-`McpServer::AddCommonTools` and `McpServer::AddUserOnlyTools` register a number of tools automatically:
+`McpServer::AddCommonTools` and `McpServer::AddUserOnlyTools` in `main/mcp_tools.cc` register the built-in tools.
 
 ### Default (AI-callable) tools - from `AddCommonTools`
 
@@ -108,8 +108,13 @@ A tool registered this way will not appear in a regular `tools/list` response. T
 | `self.camera.take_photo` | Take a picture with the on-board camera (when the board has one) and answer the given `question` about it. |
 | `self.pc.wake` | Turn on a computer with Wake-on-LAN (`name` picks one from the list saved in the Web UI; an empty `name` wakes the computer marked as default, or the only saved one). |
 | `self.pc.list_computers` | Name the computers saved for Wake-on-LAN and which one is the default. |
+| `self.tavily.web_search` | Search the web with a `query` and answer from the result. In a `CONFIG_WEB_SEARCH_APPS_SCRIPT` build the same tool goes through the Apps Script proxy set up in the device Web UI instead of calling Tavily directly. |
 
 Board-specific tools are appended after these by each board's `InitializeTools()`.
+
+On devices with a Wi-Fi provisioning page, open **Advanced → Tavily** and save a **Tavily API Key** to enable the tool. Clear and save the field to disable it. The gateway can discover the updated tool list when the device reconnects after provisioning.
+
+In a `CONFIG_WEB_SEARCH_APPS_SCRIPT` build no Tavily key is used: fill in the deployment id and token in the **System** tab of the device Web UI, and the same `self.tavily.web_search` tool answers through the proxy. Until then the tool stays in the list and explains what to set up.
 
 ### User-only tools - from `AddUserOnlyTools`
 

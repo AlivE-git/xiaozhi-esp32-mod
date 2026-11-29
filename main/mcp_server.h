@@ -8,6 +8,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <variant>
 #include <vector>
@@ -486,6 +487,7 @@ public:
     bool IsReadOnlyTool(const std::string& name) const;
 
     void AddTool(std::unique_ptr<McpTool> tool);
+    void RemoveTool(std::string_view name);
     void AddTool(const std::string& name, const std::string& description,
                  const PropertyList& properties, ToolCallback callback);
     void AddTool(const std::string& name, const std::string& description,
@@ -511,14 +513,16 @@ private:
 
     void GetToolsList(const McpRequestContext& context, const std::string& cursor,
                       bool list_user_only_tools, const ResponseSender& response_sender);
-    void DoToolCall(McpRequestContext context, McpTool* tool, const cJSON* tool_arguments,
-                    ResponseSender response_sender);
+    std::shared_ptr<McpTool> FindTool(std::string_view name) const;
+    void DoToolCall(McpRequestContext context, std::shared_ptr<McpTool> tool,
+                    const cJSON* tool_arguments, ResponseSender response_sender);
 
     void LoadReadOnlyTools();
 
-    std::vector<std::unique_ptr<McpTool>> tools_;
     mutable std::mutex read_only_mutex_;
     std::set<std::string> read_only_tools_;
+    mutable std::mutex tools_mutex_;
+    std::vector<std::shared_ptr<McpTool>> tools_;
 };
 
 #endif  // MCP_SERVER_H
