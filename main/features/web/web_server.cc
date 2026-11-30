@@ -13,6 +13,7 @@
 #include "features/websearch/web_search_web_api.h"
 #include "features/wol/wol_web_api.h"
 #include "mcp_server.h"
+#include "settings.h"
 
 #include <esp_app_desc.h>
 #include <esp_log.h>
@@ -20,6 +21,7 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <nvs.h>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -211,6 +213,8 @@ bool WebServer::Start(int port) {
          .user_ctx = nullptr},
         {.uri = "/api/eq", .method = HTTP_GET, .handler = EqHandler, .user_ctx = nullptr},
         {.uri = "/api/eq", .method = HTTP_POST, .handler = EqHandler, .user_ctx = nullptr},
+        {.uri = "/api/sleep", .method = HTTP_GET, .handler = SleepHandler, .user_ctx = nullptr},
+        {.uri = "/api/sleep", .method = HTTP_POST, .handler = SleepHandler, .user_ctx = nullptr},
     };
     for (const auto& route : routes) {
         AddHandler(route);
@@ -329,6 +333,13 @@ esp_err_t WebServer::EqHandler(httpd_req_t* req) {
         return ESP_FAIL;
     }
     return instance_->HandleEq(req);
+}
+
+esp_err_t WebServer::SleepHandler(httpd_req_t* req) {
+    if (instance_ == nullptr) {
+        return ESP_FAIL;
+    }
+    return instance_->HandleSleep(req);
 }
 
 esp_err_t WebServer::HandlePage(httpd_req_t* req) {
@@ -802,4 +813,122 @@ esp_err_t WebServer::HandleEq(httpd_req_t* req) {
     cJSON_AddBoolToObject(result.get(), "ok", true);
     CJsonStringUniquePtr text(cJSON_PrintUnformatted(result.get()));
     return web::SendJson(req, 200, text != nullptr ? text.get() : "{\"ok\":true}");
+}
+
+namespace {
+
+constexpr int kSleepMinutesMax = 1440;
+
+// -1 means nothing is saved for this step: the board default applies.
+int SavedSleepMinutes(Settings& settings, const char* key) {
+    const int32_t saved = settings.GetInt(key, -1);
+    return saved >= 0 && saved <= kSleepMinutesMax ? static_cast<int>(saved) : -1;
+}
+
+// A missing or null field means "board default"; a number must be a whole minute
+// in 0..1440, where 0 disables that step. Rejects fractions like 1.5.
+bool ParseSleepMinutes(const cJSON* item, int* minutes) {
+    if (item == nullptr || cJSON_IsNull(item)) {
+        *minutes = -1;
+        return true;
+    }
+    if (!cJSON_IsNumber(item)) {
+        return false;
+    }
+    const double raw = item->valuedouble;
+    if (raw < 0 || raw > kSleepMinutesMax || raw != static_cast<double>(static_cast<int>(raw))) {
+        return false;
+    }
+    *minutes = static_cast<int>(raw);
+    return true;
+}
+
+esp_err_t WriteSleepMinutes(nvs_handle_t nvs, const char* key, int minutes) {
+    if (minutes < 0) {
+        const esp_err_t erased = nvs_erase_key(nvs, key);
+        return erased == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : erased;
+    }
+    return nvs_set_i32(nvs, key, minutes);
+}
+
+}  // namespace
+
+// Sleep settings use the same NVS keys as the provisioning portal
+// (wifi/sleep_mode, wifi/sleep_dim_min, wifi/sleep_off_min), so a value saved in
+// either place applies to both. Minutes are validated before anything is written.
+esp_err_t WebServer::HandleSleep(httpd_req_t* req) {
+    if (req->method == HTTP_GET) {
+        Settings settings("wifi", false);
+        CJsonUniquePtr root(cJSON_CreateObject());
+        if (root == nullptr) {
+            return web::SendError(req, 500, "Out of memory");
+        }
+        cJSON_AddBoolToObject(root.get(), "enabled", settings.GetBool("sleep_mode", true));
+        // A missing key means "use the board default", shown as an empty field;
+        // 0 means that step is disabled.
+        const int dim = SavedSleepMinutes(settings, "sleep_dim_min");
+        const int off = SavedSleepMinutes(settings, "sleep_off_min");
+        if (dim < 0) {
+            cJSON_AddNullToObject(root.get(), "dim");
+        } else {
+            cJSON_AddNumberToObject(root.get(), "dim", dim);
+        }
+        if (off < 0) {
+            cJSON_AddNullToObject(root.get(), "off");
+        } else {
+            cJSON_AddNumberToObject(root.get(), "off", off);
+        }
+        cJSON_AddNumberToObject(root.get(), "max_minutes", kSleepMinutesMax);
+        CJsonStringUniquePtr text(cJSON_PrintUnformatted(root.get()));
+        return web::SendJson(req, 200, text != nullptr ? text.get() : "{}");
+    }
+
+    // POST carries {"enabled":bool,"dim":int|null,"off":int|null}: null removes the
+    // saved timer so the board default applies again.
+    std::string body;
+    if (!web::ReadJsonBody(req, body)) {
+        return ESP_OK;
+    }
+    CJsonUniquePtr root(cJSON_Parse(body.c_str()));
+    if (root == nullptr || !cJSON_IsObject(root.get())) {
+        return web::SendError(req, 400, "Ожидался объект JSON");
+    }
+    cJSON* enabled_json = cJSON_GetObjectItem(root.get(), "enabled");
+    if (!cJSON_IsBool(enabled_json)) {
+        return web::SendError(req, 400, "Ожидалось поле \"enabled\" типа bool");
+    }
+    const bool enabled = cJSON_IsTrue(enabled_json);
+    int dim = -1;
+    int off = -1;
+    if (!ParseSleepMinutes(cJSON_GetObjectItem(root.get(), "dim"), &dim) ||
+        !ParseSleepMinutes(cJSON_GetObjectItem(root.get(), "off"), &off)) {
+        return web::SendError(req, 400, "Таймер сна: пусто или 0–1440 минут");
+    }
+    // Same rule as the provisioning portal: powering off cannot come before or at
+    // the screen dimming.
+    if (enabled && dim > 0 && off > 0 && off <= dim) {
+        return web::SendError(req, 400, "Выключение должно наступать позже приглушения экрана");
+    }
+
+    nvs_handle_t nvs;
+    esp_err_t error = nvs_open("wifi", NVS_READWRITE, &nvs);
+    if (error == ESP_OK) {
+        error = nvs_set_u8(nvs, "sleep_mode", enabled ? 1 : 0);
+        if (error == ESP_OK) {
+            error = WriteSleepMinutes(nvs, "sleep_dim_min", dim);
+        }
+        if (error == ESP_OK) {
+            error = WriteSleepMinutes(nvs, "sleep_off_min", off);
+        }
+        if (error == ESP_OK) {
+            error = nvs_commit(nvs);
+        }
+        nvs_close(nvs);
+    }
+    if (error != ESP_OK) {
+        ESP_LOGE(TAG, "Sleep settings were not saved: %s", esp_err_to_name(error));
+        return web::SendError(req, 500, "Не удалось сохранить настройки сна");
+    }
+    ESP_LOGI(TAG, "Sleep settings saved: enabled=%d dim=%d off=%d", enabled ? 1 : 0, dim, off);
+    return web::SendJson(req, 200, "{\"ok\":true}");
 }

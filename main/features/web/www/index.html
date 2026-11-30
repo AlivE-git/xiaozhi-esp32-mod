@@ -332,6 +332,39 @@ body{background:#f1f4f8}
 </section>
 
 <section class="card mb-4">
+ <div class="card-header">😴 Режим сна</div>
+ <div class="card-body">
+  <form id="sleepForm">
+   <div class="form-check form-switch mb-3">
+    <input class="form-check-input" type="checkbox" role="switch" id="sleepEnabled">
+    <label class="form-check-label" for="sleepEnabled">Режим сна включён</label>
+   </div>
+   <div class="row g-3">
+    <div class="col-md-5">
+     <label class="form-label" for="sleepDim">Приглушить экран через</label>
+     <div class="input-group">
+      <input id="sleepDim" class="form-control" type="number" inputmode="numeric" min="0" max="1440" placeholder="по умолчанию платы">
+      <span class="input-group-text">мин</span>
+     </div>
+    </div>
+    <div class="col-md-5">
+     <label class="form-label" for="sleepOff">Выключить через</label>
+     <div class="input-group">
+      <input id="sleepOff" class="form-control" type="number" inputmode="numeric" min="0" max="1440" placeholder="по умолчанию платы">
+      <span class="input-group-text">мин</span>
+     </div>
+     <div class="form-text">Работает только на платах, где реализовано выключение питания; иначе значение сохранится, но ничего не произойдёт.</div>
+    </div>
+    <div class="col-md-2 d-flex align-items-end">
+     <button class="btn btn-primary w-100" type="submit">💾 Сохранить</button>
+    </div>
+   </div>
+  </form>
+  <div class="form-text mt-3">Пустое поле — значение по умолчанию для этой платы, 0 — шаг отключён. Это те же настройки, что и в портале. Изменения применяются примерно через секунду после сохранения.</div>
+ </div>
+</section>
+
+<section class="card mb-4">
  <div class="card-header">🩺 Доступность сервисов</div>
  <div class="card-body">
   <div class="d-flex flex-wrap gap-2">
@@ -853,7 +886,7 @@ function showTab(name){
   if(name==='news')loadRss();
   if(name==='skills')loadTools();
   if(name==='sound'){loadEq();loadSystem();}
-  if(name==='system'){loadSystem();loadWebSearch();}
+  if(name==='system'){loadSystem();loadWebSearch();loadSleep();}
   if(name==='wol')loadWol();
 }
 document.querySelectorAll('#mainTabs .nav-link').forEach(b=>{b.onclick=()=>showTab(b.dataset.tab)});
@@ -1103,6 +1136,40 @@ document.getElementById('checkJokeBtn').onclick=e=>checkService('joke',e.current
 document.getElementById('checkCurrencyBtn').onclick=e=>checkService('currency',e.currentTarget);
 document.getElementById('rebootBtn').onclick=rebootDevice;
 document.getElementById('statusRefreshBtn').onclick=()=>loadSystem();
+async function loadSleep(){
+  try{
+    const r=await fetch('/api/sleep');
+    if(!r.ok)return;
+    const d=await r.json();
+    document.getElementById('sleepEnabled').checked=!!d.enabled;
+    document.getElementById('sleepDim').value=(typeof d.dim==='number')?d.dim:'';
+    document.getElementById('sleepOff').value=(typeof d.off==='number')?d.off:'';
+    updateSleepInputs();
+  }catch(e){/* device unreachable; keep last state */}
+}
+function updateSleepInputs(){
+  const on=document.getElementById('sleepEnabled').checked;
+  document.getElementById('sleepDim').disabled=!on;
+  document.getElementById('sleepOff').disabled=!on;
+}
+function sleepMinutesField(id){
+  const value=document.getElementById(id).value.trim();
+  if(value==='')return null;
+  const minutes=parseInt(value,10);
+  return Number.isFinite(minutes)?minutes:null;
+}
+document.getElementById('sleepEnabled').onchange=updateSleepInputs;
+document.getElementById('sleepForm').onsubmit=async e=>{
+  e.preventDefault();
+  const body={enabled:document.getElementById('sleepEnabled').checked,
+    dim:sleepMinutesField('sleepDim'),off:sleepMinutesField('sleepOff')};
+  const r=await fetch('/api/sleep',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(body)});
+  const res=await r.json().catch(()=>({}));
+  if(!r.ok){msg('Не удалось сохранить: '+(res.error||r.status),false);return;}
+  msg('Настройки сна сохранены');
+  loadSleep();
+};
 // The firmware serves this card in both builds: through the Apps Script proxy
 // (deployment id + token) or through the built-in Tavily tool (API key only).
 let webSearchMode='apps_script';

@@ -91,6 +91,7 @@ private:
     static esp_err_t RebootHandler(httpd_req_t* req);
     static esp_err_t CheckHandler(httpd_req_t* req);
     static esp_err_t EqHandler(httpd_req_t* req);
+    static esp_err_t SleepHandler(httpd_req_t* req);
 
     esp_err_t HandlePage(httpd_req_t* req);
     esp_err_t HandleTimer(httpd_req_t* req);
@@ -104,6 +105,7 @@ private:
     esp_err_t HandleReboot(httpd_req_t* req);
     esp_err_t HandleCheck(httpd_req_t* req);
     esp_err_t HandleEq(httpd_req_t* req);
+    esp_err_t HandleSleep(httpd_req_t* req);
 
     std::string FeedsJson() const;
     std::string SkillsJson() const;
