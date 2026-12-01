@@ -19,10 +19,6 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
-#ifdef SH1106
-#include <esp_lcd_panel_sh1106.h>
-#endif
-
 #define TAG "XiaoEsp32s3PlusBoard"
 
 // GpioLed leaves the LED dimly lit while idle and runs the LEDC breathing fade in the
@@ -126,11 +122,7 @@ private:
         };
         panel_config.vendor_config = &ssd1306_config;
 
-#ifdef SH1106
-        ESP_ERROR_CHECK(esp_lcd_new_panel_sh1106(panel_io_, &panel_config, &panel_));
-#else
         ESP_ERROR_CHECK(esp_lcd_new_panel_ssd1306(panel_io_, &panel_config, &panel_));
-#endif
         ESP_LOGI(TAG, "SSD1306 driver installed");
 
         // Reset the display
@@ -244,7 +236,7 @@ public:
         // The onboard user LED is a plain LED on GPIO21 driven low-active, so it is dimmed by
         // the LEDC-backed driver (which also breathes while listening) instead of an addressable
         // strip. static XiaoEsp32s3PlusLed led(BUILTIN_LED_GPIO, 1);
-        static XiaoEsp32s3PlusLed led(BUILTIN_LED_GPIO, 0);
+        static XiaoEsp32s3PlusLed led(LED_GPIO, 0);
         return &led;
     }
 

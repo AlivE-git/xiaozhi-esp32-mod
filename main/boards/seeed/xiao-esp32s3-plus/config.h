@@ -31,7 +31,7 @@
 // 0x18 as well - it is the read address of the same device, not a second address.
 #define AUDIO_CODEC_ES8311_ADDR  ES8311_CODEC_DEFAULT_ADDR
 
-#define BUILTIN_LED_GPIO        GPIO_NUM_2
+#define LED_GPIO        GPIO_NUM_2
 // #define BUILTIN_LED_GPIO        GPIO_NUM_8
 // The user LED is off while idle. Uncomment to keep GpioLed's default dim idle glow instead.
 #define LED_IDLE_GLOW
@@ -45,16 +45,14 @@
 #define DISPLAY_SCL_PIN GPIO_NUM_5
 #define DISPLAY_WIDTH   128
 
-#if CONFIG_OLED_SSD1306_128X32
-#define DISPLAY_HEIGHT  32
-#elif CONFIG_OLED_SSD1306_128X64
-#define DISPLAY_HEIGHT  64
-#elif CONFIG_OLED_SH1106_128X64
-#define DISPLAY_HEIGHT  64
-#define SH1106
-#else
-#error "OLED display type is not selected"
+// The single build of this board uses an SSD1306 128x32 panel (config.json sets
+// CONFIG_OLED_SSD1306_128X32). Every other OLED type would give the firmware the wrong
+// geometry, so it is refused at compile time instead of being silently misread.
+#if !CONFIG_OLED_SSD1306_128X32
+#error "xiao-esp32s3-plus supports only CONFIG_OLED_SSD1306_128X32"
 #endif
+
+#define DISPLAY_HEIGHT  32
 
 #define DISPLAY_MIRROR_X false
 #define DISPLAY_MIRROR_Y false

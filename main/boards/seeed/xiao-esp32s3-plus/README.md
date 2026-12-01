@@ -31,18 +31,16 @@ header holes: D11 to D16 run down the left edge between D0 and D6, D17 to D19 do
 the right edge between D7 and D10. GPIO33 to GPIO37 are taken by the internal PSRAM
 and GPIO19/20 by USB, so they are not available. Only GPIO0 is a strapping pin here.
 
-The OLED type is selected in `menuconfig` (SSD1306 128x32 by default, SSD1306
-128x64 or SH1106 128x64 are also supported).
+The board has a single build,
+`xiao-esp32s3-plus`, with an SSD1306 128x32 OLED (`CONFIG_OLED_SSD1306_128X32`).
+[config.h](config.h) hard-codes `DISPLAY_HEIGHT 32` and refuses to compile with
+any other OLED type selected in `menuconfig`.
 
 ## Build
 
 ```sh
 python scripts/build.py seeed/xiao-esp32s3-plus --name xiao-esp32s3-plus
 ```
-
-Variant `xiao-esp32s3-plus-128x64` builds the same firmware for a 128x64
-SSD1306 panel; use the Kconfig OLED type entry when building with `idf.py`
-directly.
 
 ## Notes
 
