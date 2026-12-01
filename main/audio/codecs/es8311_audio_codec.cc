@@ -8,12 +8,10 @@
 
 Es8311AudioCodec::Es8311AudioCodec(void* i2c_master_handle, i2c_port_t i2c_port, int input_sample_rate, int output_sample_rate,
     gpio_num_t mclk, gpio_num_t bclk, gpio_num_t ws, gpio_num_t dout, gpio_num_t din,
-    gpio_num_t pa_pin, uint8_t es8311_addr, bool use_mclk, bool pa_inverted, bool input_reference) {
+    gpio_num_t pa_pin, uint8_t es8311_addr, bool use_mclk, bool pa_inverted) {
     duplex_ = true; // 是否双工
-    // With a reference the capture stream carries two channels: the ADC first and the DAC output
-    // second, which is what esp_codec_dev programs into register 0x44 (0x58 = ADC + DACR).
-    input_reference_ = input_reference; // 是否使用参考输入，实现回声消除
-    input_channels_ = input_reference_ ? 2 : 1; // 输入通道数
+    input_reference_ = false; // 是否使用参考输入，实现回声消除
+    input_channels_ = 1; // 输入通道数
     input_sample_rate_ = input_sample_rate;
     output_sample_rate_ = output_sample_rate;
     pa_pin_ = pa_pin;
@@ -95,13 +93,8 @@ void Es8311AudioCodec::UpdateDeviceState() {
 
         esp_codec_dev_sample_info_t fs = {
             .bits_per_sample = 16,
-            .channel = (uint8_t)input_channels_,
-            // A channel mask keeps the I2S RX in stereo: without it esp_codec_dev reconfigures the
-            // receiver to mono for one channel and the DAC reference slot never reaches the DMA.
-            .channel_mask =
-                (uint16_t)(input_reference_ ? (ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0) |
-                                               ESP_CODEC_DEV_MAKE_CHANNEL_MASK(1))
-                                            : 0),
+            .channel = 1,
+            .channel_mask = 0,
             .sample_rate = (uint32_t)input_sample_rate_,
             .mclk_multiple = 0,
         };
@@ -218,22 +211,7 @@ int Es8311AudioCodec::Read(int16_t* dest, int samples) {
 
 int Es8311AudioCodec::Write(const int16_t* data, int samples) {
     if (output_enabled_) {
-        if (input_reference_) {
-            // The device is open for two channels because of the capture reference, so the mono
-            // playback frame has to be duplicated into both TX slots. The scratch buffer only
-            // grows once and is reused afterwards, keeping the audio path allocation-free.
-            write_scratch_.resize((size_t)samples * input_channels_);
-            for (int i = 0; i < samples; i++) {
-                for (int ch = 0; ch < input_channels_; ch++) {
-                    write_scratch_[(size_t)i * input_channels_ + ch] = data[i];
-                }
-            }
-            ESP_ERROR_CHECK_WITHOUT_ABORT(esp_codec_dev_write(
-                dev_, (void*)write_scratch_.data(), write_scratch_.size() * sizeof(int16_t)));
-        } else {
-            ESP_ERROR_CHECK_WITHOUT_ABORT(
-                esp_codec_dev_write(dev_, (void*)data, samples * sizeof(int16_t)));
-        }
+        ESP_ERROR_CHECK_WITHOUT_ABORT(esp_codec_dev_write(dev_, (void*)data, samples * sizeof(int16_t)));
     }
     return samples;
 }
