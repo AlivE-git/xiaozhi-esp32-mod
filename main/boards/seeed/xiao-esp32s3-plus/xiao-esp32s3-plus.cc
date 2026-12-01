@@ -279,7 +279,7 @@ public:
         if (level == PowerSaveLevel::PERFORMANCE) {
             WakeScreen();
         }
-        WifiBoard::SetPowerSaveLevel(level);
+        WifiBoard::SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
     }
 };
 
