@@ -479,6 +479,9 @@ esp_err_t WebServer::HandleRssSave(httpd_req_t* req) {
     if (root == nullptr) {
         return web::SendError(req, 400, "Invalid JSON body");
     }
+    // The parse tree is a full copy of the body, so drop the request text right away.
+    // The import runs next to the audio buffers, and every spare KB counts here.
+    std::string().swap(body);
 
     // Import replaces the whole list and is sent as {"feeds": [...]}.
     cJSON* feeds = cJSON_GetObjectItem(root.get(), "feeds");
@@ -495,6 +498,11 @@ esp_err_t WebServer::HandleRssSave(httpd_req_t* req) {
             imported_feeds.emplace_back(cJSON_IsString(item_key) ? item_key->valuestring : "",
                                         std::move(feed));
         }
+        // The save builds its own JSON text, so the parse tree goes before it: when one
+        // of the allocations inside fopen() fails, the C library aborts and the device
+        // reboots in a loop instead of reporting the error.
+        root.reset();
+
         ESP_LOGI(TAG, "Import RSS feeds request: %d feeds",
                  static_cast<int>(imported_feeds.size()));
         int imported = 0;
