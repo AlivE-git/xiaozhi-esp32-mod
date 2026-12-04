@@ -178,6 +178,65 @@ RadioStation NormalizeStation(RadioStation station) {
     return station;
 }
 
+// Serializes the list one station at a time. A cJSON tree for the whole list plus
+// its printed copy needs tens of KB on top of the list itself, and the Web UI
+// import runs when the heap is at its tightest: a failed allocation inside fopen()
+// aborts the chip and puts it into a reboot loop.
+std::string SerializeStations(const std::map<std::string, RadioStation>& stations) {
+    size_t estimated_size = 32;
+    for (const auto& [key, station] : stations) {
+        estimated_size += 96 + key.size() + station.name.size() + station.url.size() +
+                          station.genre.size();
+        for (const auto& alias : station.aliases) {
+            estimated_size += 8 + alias.size();
+        }
+    }
+
+    std::string json;
+    json.reserve(estimated_size);
+    json += "{\"stations\":[";
+    bool first = true;
+    for (const auto& [key, station] : stations) {
+        CJsonUniquePtr item(cJSON_CreateObject());
+        if (item == nullptr) {
+            return std::string();
+        }
+        cJSON_AddStringToObject(item.get(), "key", key.c_str());
+        cJSON_AddStringToObject(item.get(), "name", station.name.c_str());
+        cJSON_AddStringToObject(item.get(), "url", station.url.c_str());
+        // Fields that equal their default are skipped: they cost space on every
+        // station and the loader restores the defaults (empty genre and aliases,
+        // volume 1.0) when the key is missing.
+        if (!station.genre.empty()) {
+            cJSON_AddStringToObject(item.get(), "genre", station.genre.c_str());
+        }
+        if (station.volume != 1.0f) {
+            cJSON_AddNumberToObject(item.get(), "volume", station.volume);
+        }
+        if (!station.aliases.empty()) {
+            CJsonUniquePtr aliases(cJSON_CreateArray());
+            if (aliases == nullptr) {
+                return std::string();
+            }
+            for (const auto& alias : station.aliases) {
+                cJSON_AddItemToArray(aliases.get(), cJSON_CreateString(alias.c_str()));
+            }
+            cJSON_AddItemToObject(item.get(), "aliases", aliases.release());
+        }
+        CJsonStringUniquePtr text(cJSON_PrintUnformatted(item.get()));
+        if (text == nullptr) {
+            return std::string();
+        }
+        if (!first) {
+            json += ',';
+        }
+        json.append(text.get());
+        first = false;
+    }
+    json += "]}";
+    return json;
+}
+
 }  // namespace
 
 // The station list is a JSON document of several KB, more than the small NVS
@@ -250,58 +309,23 @@ bool Esp32Radio::LoadStations() {
 }
 
 bool Esp32Radio::SaveStations() {
-    std::map<std::string, RadioStation> stations;
+    // Serializing under the lock hands the file one text copy of the list instead
+    // of a second copy of the whole map; the (slow) flash write still happens
+    // outside the lock.
+    std::string json;
     {
         std::lock_guard<std::mutex> lock(stations_mutex_);
-        stations = radio_stations_;
+        json = SerializeStations(radio_stations_);
     }
-
-    CJsonUniquePtr root(cJSON_CreateObject());
-    CJsonUniquePtr array(cJSON_CreateArray());
-    if (root == nullptr || array == nullptr) {
+    if (json.empty()) {
+        ESP_LOGE(TAG, "Failed to serialize the station list");
         return false;
     }
-    for (const auto& [key, station] : stations) {
-        CJsonUniquePtr item(cJSON_CreateObject());
-        if (item == nullptr) {
-            return false;
-        }
-        cJSON_AddStringToObject(item.get(), "key", key.c_str());
-        cJSON_AddStringToObject(item.get(), "name", station.name.c_str());
-        cJSON_AddStringToObject(item.get(), "url", station.url.c_str());
-        // Fields that equal their default are skipped: they cost NVS entries on
-        // every station and the loader restores the defaults (empty genre and
-        // aliases, volume 1.0) when the key is missing.
-        if (!station.genre.empty()) {
-            cJSON_AddStringToObject(item.get(), "genre", station.genre.c_str());
-        }
-        if (station.volume != 1.0f) {
-            cJSON_AddNumberToObject(item.get(), "volume", station.volume);
-        }
-        if (!station.aliases.empty()) {
-            CJsonUniquePtr aliases(cJSON_CreateArray());
-            if (aliases == nullptr) {
-                return false;
-            }
-            for (const auto& alias : station.aliases) {
-                cJSON_AddItemToArray(aliases.get(), cJSON_CreateString(alias.c_str()));
-            }
-            cJSON_AddItemToObject(item.get(), "aliases", aliases.release());
-        }
-        cJSON_AddItemToArray(array.get(), item.release());
-    }
-    cJSON_AddItemToObject(root.get(), "stations", array.release());
-
-    CJsonStringUniquePtr json_str(cJSON_PrintUnformatted(root.get()));
-    if (json_str == nullptr) {
-        return false;
-    }
-    const std::string json = json_str.get();
-    if (!list_storage::Write("radio.json", json)) {
+    if (!list_storage::Write("radio.json", json.data(), json.size())) {
         ESP_LOGE(TAG, "Failed to save the station list to the storage partition");
         return false;
     }
-    ESP_LOGI(TAG, "Saved %d radio stations", static_cast<int>(stations.size()));
+    ESP_LOGI(TAG, "Saved %u bytes of radio stations", static_cast<unsigned>(json.size()));
     return true;
 }
 
@@ -754,49 +778,51 @@ bool Esp32Radio::DeleteStation(const std::string& key) {
     return true;
 }
 
-bool Esp32Radio::ReplaceStations(const std::map<std::string, RadioStation>& stations) {
+bool Esp32Radio::ReplaceStations(std::map<std::string, RadioStation> stations) {
     if (stations.empty()) {
         ESP_LOGE(TAG, "Rejected empty station list for import");
         return false;
     }
-    std::map<std::string, RadioStation> validated;
-    for (const auto& [key, station] : stations) {
-        RadioStation normalized = NormalizeStation(station);
-        if (!IsValidStationKey(key) || !IsValidStation(normalized)) {
-            ESP_LOGE(TAG, "Rejected invalid station in import: key=%s name=%s", key.c_str(),
-                     normalized.name.c_str());
+
+    // Normalized in place: the caller hands over the map it built from the request,
+    // and a separate validated copy of the whole list would not fit next to it.
+    for (auto& entry : stations) {
+        RadioStation& station = entry.second;
+        station = NormalizeStation(std::move(station));
+        if (!IsValidStationKey(entry.first) || !IsValidStation(station)) {
+            ESP_LOGE(TAG, "Rejected invalid station in import: key=%s name=%s",
+                     entry.first.c_str(), station.name.c_str());
             return false;
         }
-        validated[key] = normalized;
     }
 
-    std::map<std::string, RadioStation> previous;
+    // Saved before the swap into RAM: on failure nothing has to be rolled back, so
+    // the previous list is never copied either.
+    const std::string json = SerializeStations(stations);
+    if (json.empty() || !list_storage::Write("radio.json", json.data(), json.size())) {
+        ESP_LOGE(TAG, "Failed to save the imported station list to the storage partition");
+        return false;
+    }
+
     bool was_playing_removed_station = false;
     {
         std::lock_guard<std::mutex> lock(stations_mutex_);
-        previous = radio_stations_;
         if (IsPlaying() && !current_station_name_.empty()) {
             was_playing_removed_station = true;
-            for (const auto& [key, station] : validated) {
-                if (station.name == current_station_name_) {
+            for (const auto& entry : stations) {
+                if (entry.second.name == current_station_name_) {
                     was_playing_removed_station = false;
                     break;
                 }
             }
         }
-        radio_stations_ = validated;
-    }
-    if (!SaveStations()) {
-        // Keep RAM in sync with NVS: restore the previous list.
-        std::lock_guard<std::mutex> lock(stations_mutex_);
-        radio_stations_ = previous;
-        return false;
+        radio_stations_ = std::move(stations);
     }
     if (was_playing_removed_station) {
         Stop();
     }
-    ESP_LOGI(TAG, "Replaced radio stations with imported list of %d stations",
-             static_cast<int>(validated.size()));
+    ESP_LOGI(TAG, "Replaced radio stations with imported list, saved %u bytes",
+             static_cast<unsigned>(json.size()));
     return true;
 }
 

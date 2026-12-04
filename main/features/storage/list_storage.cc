@@ -1,5 +1,6 @@
 #include "features/storage/list_storage.h"
 
+#include <esp_heap_caps.h>
 #include <esp_littlefs.h>
 #include <esp_log.h>
 
@@ -13,6 +14,11 @@ namespace {
 constexpr const char* kBasePath = "/storage";
 constexpr const char* kPartitionLabel = "storage";
 constexpr size_t kReadBufferSize = 256;
+// Opening a file allocates a FILE object and its C-library lock inside the
+// internal RAM. Below this much contiguous internal memory the allocation is
+// likely to fail, and a failed lock allocation aborts the chip instead of
+// returning an error.
+constexpr size_t kMinInternalHeapForWrite = 8 * 1024;
 
 bool mounted = false;
 
@@ -70,8 +76,21 @@ bool Read(const char* file_name, std::string& text) {
 }
 
 bool Write(const char* file_name, const std::string& text) {
+    return Write(file_name, text.data(), text.size());
+}
+
+bool Write(const char* file_name, const char* data, size_t size) {
     if (!mounted) {
         ESP_LOGE(TAG, "Cannot write %s: the partition is not mounted", file_name);
+        return false;
+    }
+    // The C library aborts (and the device reboots) when the FILE lock cannot be
+    // allocated. Refusing the write keeps a low-memory situation recoverable: the
+    // caller reports the error and the previous file stays in place.
+    size_t largest_block = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (largest_block < kMinInternalHeapForWrite) {
+        ESP_LOGE(TAG, "Cannot write %s: only %u bytes of internal RAM left", file_name,
+                 static_cast<unsigned>(largest_block));
         return false;
     }
     const std::string path = PathOf(file_name);
@@ -81,7 +100,7 @@ bool Write(const char* file_name, const std::string& text) {
         ESP_LOGE(TAG, "Failed to open %s for writing", temp_path.c_str());
         return false;
     }
-    bool written = fwrite(text.data(), 1, text.size(), file) == text.size();
+    bool written = fwrite(data, 1, size, file) == size;
     if (written && fflush(file) != 0) {
         written = false;
     }
