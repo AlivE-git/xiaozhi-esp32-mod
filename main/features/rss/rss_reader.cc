@@ -330,6 +330,52 @@ void NormalizeFeed(RssFeed* feed) {
     feed->aliases = std::move(aliases);
 }
 
+// Serializes the list one feed at a time. A cJSON tree for the whole list plus its
+// printed copy needs tens of KB on top of the list itself, and the Web UI import
+// runs when the heap is at its tightest: a failed allocation inside fopen() aborts
+// the chip and puts it into a reboot loop.
+std::string SerializeFeeds(const std::map<std::string, RssFeed>& feeds) {
+    size_t estimated_size = 32;
+    for (const auto& [key, feed] : feeds) {
+        estimated_size += 96 + key.size() + feed.name.size() + feed.url.size() +
+                          feed.category.size();
+        for (const auto& alias : feed.aliases) {
+            estimated_size += 8 + alias.size();
+        }
+    }
+
+    std::string json;
+    json.reserve(estimated_size);
+    json += "{\"feeds\":[";
+    bool first = true;
+    for (const auto& [key, feed] : feeds) {
+        CJsonUniquePtr item(cJSON_CreateObject());
+        CJsonUniquePtr aliases(cJSON_CreateArray());
+        if (item == nullptr || aliases == nullptr) {
+            return std::string();
+        }
+        cJSON_AddStringToObject(item.get(), "key", key.c_str());
+        cJSON_AddStringToObject(item.get(), "name", feed.name.c_str());
+        cJSON_AddStringToObject(item.get(), "url", feed.url.c_str());
+        cJSON_AddStringToObject(item.get(), "category", feed.category.c_str());
+        for (const auto& alias : feed.aliases) {
+            cJSON_AddItemToArray(aliases.get(), cJSON_CreateString(alias.c_str()));
+        }
+        cJSON_AddItemToObject(item.get(), "aliases", aliases.release());
+        CJsonStringUniquePtr text(cJSON_PrintUnformatted(item.get()));
+        if (text == nullptr) {
+            return std::string();
+        }
+        if (!first) {
+            json += ',';
+        }
+        json.append(text.get());
+        first = false;
+    }
+    json += "]}";
+    return json;
+}
+
 }  // namespace
 
 void RssReader::Initialize() {
@@ -397,37 +443,14 @@ bool RssReader::LoadFeedsLocked(std::map<std::string, RssFeed>& feeds) const {
 }
 
 bool RssReader::SaveFeedsLocked(const std::map<std::string, RssFeed>& feeds) const {
-    CJsonUniquePtr root(cJSON_CreateObject());
-    CJsonUniquePtr array(cJSON_CreateArray());
-    if (root == nullptr || array == nullptr) {
+    // Serialized one feed at a time and written straight from the text: the whole
+    // list never exists as a cJSON tree plus its printed copy at the same time.
+    const std::string json = SerializeFeeds(feeds);
+    if (json.empty()) {
+        ESP_LOGE(TAG, "Failed to serialize the RSS feed list");
         return false;
     }
-    for (const auto& [key, feed] : feeds) {
-        CJsonUniquePtr item(cJSON_CreateObject());
-        if (item == nullptr) {
-            return false;
-        }
-        CJsonUniquePtr aliases(cJSON_CreateArray());
-        if (aliases == nullptr) {
-            return false;
-        }
-        cJSON_AddStringToObject(item.get(), "key", key.c_str());
-        cJSON_AddStringToObject(item.get(), "name", feed.name.c_str());
-        cJSON_AddStringToObject(item.get(), "url", feed.url.c_str());
-        cJSON_AddStringToObject(item.get(), "category", feed.category.c_str());
-        for (const auto& alias : feed.aliases) {
-            cJSON_AddItemToArray(aliases.get(), cJSON_CreateString(alias.c_str()));
-        }
-        cJSON_AddItemToObject(item.get(), "aliases", aliases.release());
-        cJSON_AddItemToArray(array.get(), item.release());
-    }
-    cJSON_AddItemToObject(root.get(), "feeds", array.release());
-
-    CJsonStringUniquePtr text(cJSON_PrintUnformatted(root.get()));
-    if (text == nullptr) {
-        return false;
-    }
-    if (!list_storage::Write("rss.json", text.get())) {
+    if (!list_storage::Write("rss.json", json.data(), json.size())) {
         ESP_LOGE(TAG, "Failed to save the RSS feed list to the storage partition");
         return false;
     }
