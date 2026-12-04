@@ -208,6 +208,9 @@ esp_err_t HandleImport(httpd_req_t* req) {
     }
 
     CJsonUniquePtr root(cJSON_Parse(body.c_str()));
+    // The parse tree is a full copy of the body, so drop the request text right away.
+    // The import runs next to the audio buffers, and every spare KB counts here.
+    std::string().swap(body);
     cJSON* stations = root != nullptr ? cJSON_GetObjectItem(root.get(), "stations") : nullptr;
     if (!cJSON_IsArray(stations) || cJSON_GetArraySize(stations) == 0) {
         return web::SendError(req, 400, "Expected a non-empty \"stations\" array");
@@ -230,8 +233,14 @@ esp_err_t HandleImport(httpd_req_t* req) {
         imported.emplace(key, std::move(station));
     }
 
-    ESP_LOGI(TAG, "Import station request: %d stations", static_cast<int>(imported.size()));
-    if (!radio->ReplaceStations(imported)) {
+    // The save builds its own JSON text, so the parse tree goes before it: when one
+    // of the allocations inside fopen() fails, the C library aborts and the device
+    // reboots in a loop instead of reporting the error.
+    const size_t station_count = imported.size();
+    root.reset();
+
+    ESP_LOGI(TAG, "Import station request: %d stations", static_cast<int>(station_count));
+    if (!radio->ReplaceStations(std::move(imported))) {
         ESP_LOGE(TAG, "Import station request: failed to persist the station list to storage");
         return web::SendError(req, 500, "Failed to save imported station list");
     }
@@ -240,7 +249,7 @@ esp_err_t HandleImport(httpd_req_t* req) {
         return web::SendError(req, 500, "Out of memory");
     }
     cJSON_AddBoolToObject(result.get(), "ok", true);
-    cJSON_AddNumberToObject(result.get(), "imported", static_cast<double>(imported.size()));
+    cJSON_AddNumberToObject(result.get(), "imported", static_cast<double>(station_count));
     CJsonStringUniquePtr text(cJSON_PrintUnformatted(result.get()));
     return web::SendJson(req, 200, text != nullptr ? text.get() : "{}");
 }

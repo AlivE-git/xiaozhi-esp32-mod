@@ -21,6 +21,10 @@ bool Read(const char* file_name, std::string& text);
 // loss keeps the previous list.
 bool Write(const char* file_name, const std::string& text);
 
+// Same, but without copying the caller's buffer into a std::string first. The
+// radio list is saved right after an import, when the heap is at its tightest.
+bool Write(const char* file_name, const char* data, size_t size);
+
 // Bytes used and available on the partition; false when it is not mounted.
 bool GetStats(size_t& used_bytes, size_t& total_bytes);
 

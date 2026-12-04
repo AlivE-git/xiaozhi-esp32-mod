@@ -177,9 +177,11 @@ public:
     bool DeleteStation(const std::string& key);
 
     // Replaces the whole station list (used by the Web UI import). Every
-    // station is validated first; on any invalid entry or failed NVS save
-    // the current list is left untouched and false is returned.
-    bool ReplaceStations(const std::map<std::string, RadioStation>& stations);
+    // station is validated first; on any invalid entry or failed save the
+    // current list is left untouched and false is returned. The list is taken
+    // by value: the import hands over the map it built from the request and
+    // normalizing it in place saves a second copy of 30 stations on the heap.
+    bool ReplaceStations(std::map<std::string, RadioStation> stations);
 
     // Get current playback status
     virtual bool IsPlaying() const override { return is_playing_; }
